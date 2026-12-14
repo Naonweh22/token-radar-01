@@ -10,11 +10,19 @@ of 758 protocols and ranks the 198 pre-token protocols (40 on the
 watchlist, 158 more found below the $50M floor) by the implied value of
 a token launch.
 
-The model (radar-2) is a peer multiple: the median market-cap/TVL of
+The model (radar-3) is a peer multiple: the median market-cap/TVL of
 live-token protocols in the same category, capped at 0.5, times TVL,
-adjusted for 7-day growth, maturity on the record, and chain reach. No
-protocol name is special-cased. Each row carries a concrete farm plan
-with costs and hold times.
+adjusted for 7-day growth (weighted 0.25 — a seven-day move is mostly
+noise), maturity on the record, and chain reach. No protocol name is
+special-cased. Every one of the 758 protocols is accounted for on the
+dashboard: 416 already record a token, 144 pre-token protocols are
+wrapped, staked, bridged or exchange products kept off the board, and
+198 are ranked. The model is back-tested leave-one-out on the 128
+live-token protocols with a market cap (median prediction 0.99× the
+actual, 35% within a factor of three), and each row carries the
+uncertainty band that back-test earns it plus a peer-evidence grade.
+Each row's farm plan states its total budget, the category's real risk,
+and a stop rule, with costs and hold times.
 
 Run it with Node 22:
 
