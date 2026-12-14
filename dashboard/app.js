@@ -11,7 +11,7 @@
   var live = DATA.live || [];
   var model = DATA.model || {};
   var state = { q: '', category: 'all', chain: 'all', scope: 'all', sort: 'rank', dir: 1, selected: null };
-  var sandbox = { cap: model.peer_cap || 0.5, growth: model.growth_weight || 0.5, active: false };
+  var sandbox = { cap: model.peer_cap || 0.5, growth: model.growth_weight || 0.25, active: false };
 
   function fmtUsd(n) {
     if (n === null || n === undefined || !isFinite(n)) return 'n/a';
@@ -84,9 +84,50 @@
     'The peer multiple is the median market-cap/TVL of live-token protocols in the same category ' +
     '(capped at ' + (model.peer_cap || 0.5) + '; a category needs at least 3 live peers, else the global median is used). ' +
     'Growth is the 7-day TVL change, clamped to ' + (model.growth_floor || -60) + '%…+' + (model.growth_cap || 120) +
-    '%, weighted ' + (model.growth_weight || 0.5) + '. Maturity runs 0.6–1.0 over three years on the record ' +
+    '%, weighted ' + (model.growth_weight || 0.25) + ' — halved in radar-3, because a seven-day move is mostly noise. ' +
+    'Maturity runs 0.6–1.0 over three years on the record ' +
     '(unknown age counts as 365 days). Each extra chain adds 3%, up to five. ' +
-    'No protocol name is special-cased.'));
+    'No protocol name is special-cased. Every row also carries the uncertainty band the back-test below earns it.'));
+
+  // Coverage: every protocol in the snapshot, accounted for in the open.
+  var acc = DATA.accounting || {};
+  var funnel = document.getElementById('funnel');
+  funnel.appendChild(el('h2', null, 'Every protocol accounted for'));
+  var excludedTotal = (acc.excluded || []).reduce(function (a, e) { return a + e.count; }, 0);
+  funnel.appendChild(el('p', null,
+    acc.total + ' protocols in the snapshot → ' + acc.token_recorded + ' already record a token, ' +
+    acc.pre_token + ' record none. Of those, ' + excludedTotal +
+    ' are wrapped, staked, bridged or exchange products of a token that already trades, so they are kept off the board; ' +
+    acc.ranked + ' are ranked (' + acc.watchlist + ' watchlist + ' + acc.early + ' found below the floor).'));
+  var exList = el('ul', 'excluded');
+  (acc.excluded || []).forEach(function (e) {
+    exList.appendChild(el('li', null, e.count + ' × ' + e.reason));
+  });
+  funnel.appendChild(exList);
+
+  // Validation: leave-one-out on the live-token protocols, reported plainly.
+  var val = DATA.validation || { lines: [] };
+  var valBox = document.getElementById('validation');
+  valBox.appendChild(el('h2', null, 'Back-test on live tokens (leave-one-out)'));
+  var filed = val.lines[0] || {};
+  valBox.appendChild(el('p', null,
+    'Predicting each of the ' + filed.n + ' live-token market caps from the others, the filed model lands at a median ' +
+    Number(filed.median_ratio).toFixed(2) + '× the actual (1.00 would be unbiased), within 3× for ' +
+    Math.round((filed.within_3x || 0) * 100) + '% of them. The typical miss is a factor of ' +
+    Number(filed.typical_factor).toFixed(1) + ' — that factor, per category where measurable, is each row\u2019s band. ' +
+    'A point value alone would claim precision the snapshot does not support.'));
+  var vtbl = document.createElement('table');
+  var vtb = document.createElement('tbody');
+  val.lines.forEach(function (l) {
+    var tr = document.createElement('tr');
+    tr.appendChild(el('td', null, l.label));
+    tr.appendChild(el('td', 'num', 'median ' + Number(l.median_ratio).toFixed(2) + '×'));
+    tr.appendChild(el('td', 'num', 'within 2× ' + Math.round(l.within_2x * 100) + '%'));
+    tr.appendChild(el('td', 'num', 'within 3× ' + Math.round(l.within_3x * 100) + '%'));
+    vtb.appendChild(tr);
+  });
+  vtbl.appendChild(vtb);
+  valBox.appendChild(vtbl);
 
   function filtered() {
     var q = state.q.toLowerCase();
@@ -125,13 +166,17 @@
       tr.appendChild(nameCell);
       tr.appendChild(el('td', null, r.category || '—'));
       var chainCell = document.createElement('td');
-      (r.chains || []).slice(0, 3).forEach(function (c) { chainCell.appendChild(el('span', 'tag', c)); });
-      if ((r.chains || []).length > 3) chainCell.appendChild(el('span', 'tag', '+' + (r.chains.length - 3)));
+      (r.chains || []).slice(0, 2).forEach(function (c) { chainCell.appendChild(el('span', 'tag', c)); });
+      if ((r.chains || []).length > 2) chainCell.appendChild(el('span', 'tag', '+' + (r.chains.length - 2)));
       tr.appendChild(chainCell);
       tr.appendChild(el('td', 'num', fmtUsd(r.tvl_usd)));
       var chg = el('td', 'num ' + (r.change_7d === null ? '' : r.change_7d >= 0 ? 'pos' : 'neg'), fmtPct(r.change_7d));
       tr.appendChild(chg);
-      tr.appendChild(el('td', 'num', fmtUsd(shownValue(r))));
+      tr.appendChild(el('td', 'conf conf-' + r.confidence,
+        r.confidence === 'high' ? 'strong' : r.confidence === 'medium' ? 'moderate' : 'thin'));
+      var valCell = el('td', 'num', fmtUsd(shownValue(r)));
+      valCell.appendChild(el('span', 'band', fmtUsd(r.band_low_usd) + '–' + fmtUsd(r.band_high_usd)));
+      tr.appendChild(valCell);
       tbody.appendChild(tr);
     });
     document.getElementById('count').textContent =
@@ -174,7 +219,12 @@
       ' · tracked since ' + (r.listed_at || 'unknown') + ' (' + fmtAge(r.age_days) + ')' +
       (r.watchlist ? ' · on the watchlist' : ' · found below the watchlist floor'));
     d.appendChild(facts);
-    d.appendChild(el('h3', null, 'Implied value: ' + fmtUsd(shownValue(r))));
+    d.appendChild(el('h3', null, 'Implied value: ' + fmtUsd(shownValue(r)) +
+      '  (band ' + fmtUsd(r.band_low_usd) + '–' + fmtUsd(r.band_high_usd) + ')'));
+    d.appendChild(el('p', 'facts',
+      'The band is the back-test\u2019s typical miss factor for this row\u2019s category (global factor where the category ' +
+      'has too few live peers to measure). Peer evidence for this row is ' + r.confidence +
+      ': it grades the inputs — live-peer count, known age, band width — not the protocol.'));
     var m = r.model;
     var tbl = document.createElement('table');
     var tb = document.createElement('tbody');
@@ -264,7 +314,7 @@
   growthSlider.addEventListener('input', applySandbox);
   document.getElementById('resetSandbox').addEventListener('click', function () {
     capSlider.value = String(model.peer_cap || 0.5);
-    growthSlider.value = String(model.growth_weight || 0.5);
+    growthSlider.value = String(model.growth_weight || 0.25);
     applySandbox();
   });
 
